@@ -1,10 +1,12 @@
 import inspect
+from pathlib import Path
 from typing import Any, Dict
 
 import pytest
 from pydantic import ValidationError
 
 from hydrolib.core.base.models import ModelSaveSettings
+from hydrolib.core.dflowfm.bc.models import ForcingModel, RealTime
 from hydrolib.core.dflowfm.ini.parser import Parser, ParserConfig
 from hydrolib.core.dflowfm.ini.serializer import INISerializerConfig
 from hydrolib.core.dflowfm.structure.models import (
@@ -17,8 +19,10 @@ from hydrolib.core.dflowfm.structure.models import (
     LongCulvert,
     Orifice,
     Structure,
+    StructureModel,
     Weir,
 )
+from hydrolib.core.dflowfm.tim.models import TimModel
 from tests.dflowfm.structure.test_structure import (
     _get_allowedflowdir_cases,
     create_structure_values,
@@ -619,6 +623,71 @@ class TestLongCulvert:
         assert lc.frictiontype == FrictionType.manning
         assert lc.frictionvalue == pytest.approx(0.035)
         assert lc.valverelativeopening == pytest.approx(1.0)
+
+    @pytest.mark.parametrize("field", ["frictiontype", "frictionvalue"])
+    def test_friction_settings_are_independent(self, longculvert_values, field):
+        longculvert_values[field] = None
+        lc = LongCulvert(**longculvert_values)
+
+        assert lc.frictiontype == longculvert_values["frictiontype"]
+        assert lc.frictionvalue == longculvert_values["frictionvalue"]
+
+    def test_invalid_friction_type(self, longculvert_values):
+        longculvert_values["frictiontype"] = "invalid"
+        with pytest.raises(ValidationError, match="Invalid enum value"):
+            LongCulvert(**longculvert_values)
+
+    @pytest.mark.parametrize("field", ["width", "height", "valverelativeopening"])
+    def test_required_fields(self, longculvert_values, field):
+        del longculvert_values[field]
+        with pytest.raises(ValidationError, match="Field required"):
+            LongCulvert(**longculvert_values)
+
+    @pytest.mark.parametrize("opening", ["0.5", "realtime", "valve.tim", "valve.bc"])
+    def test_valve_roundtrip_with_global_friction(self, tmp_path, opening):
+        if opening == "valve.tim":
+            (tmp_path / opening).write_text("0 0.25\n60 0.75\n")
+        elif opening == "valve.bc":
+            (tmp_path / opening).write_text(
+                "[Forcing]\nname = LC1\nfunction = timeseries\n"
+                "timeInterpolation = linear\nquantity = time\n"
+                "unit = minutes since 2000-01-01 00:00:00\n"
+                "quantity = valveRelativeOpening\nunit = -\n"
+                "0 0.25\n60 0.75\n"
+            )
+        source = tmp_path / "structures.ini"
+        source.write_text(
+            "[General]\nfileVersion = 2.01\nfileType = structure\n\n"
+            "[Structure]\nid = LC1\ntype = longCulvert\n"
+            "numCoordinates = 2\nxCoordinates = 0 10\nyCoordinates = 1 1\n"
+            "zCoordinates = -0.3 -0.3\n"
+            "width = 0.4\nheight = 0.2\n"
+            f"valveRelativeOpening = {opening}\n"
+        )
+        model = StructureModel(source)
+        saved = tmp_path / "copy" / "structures.ini"
+        model.save(filepath=saved, recurse=True)
+        assert "friction" not in saved.read_text().lower()
+
+        reloaded = StructureModel(saved)
+        assert reloaded.general.fileversion == "2.01"
+        lc = reloaded.structure[0]
+        assert lc.frictiontype is None
+        assert lc.frictionvalue is None
+        valve = lc.valverelativeopening
+        if opening in ("valve.tim", "valve.bc"):
+            assert (saved.parent / opening).is_file()
+            assert valve.filepath == Path(opening)
+        if opening == "valve.tim":
+            assert isinstance(valve, TimModel)
+            assert valve.timeseries[1].data == [0.75]
+        elif opening == "valve.bc":
+            assert isinstance(valve, ForcingModel)
+            assert valve.forcing[0].datablock == [[0, 0.25], [60, 0.75]]
+        elif opening == "realtime":
+            assert valve == RealTime.realtime
+        else:
+            assert valve == pytest.approx(0.5)
 
     @pytest.mark.parametrize(
         "missing_field",

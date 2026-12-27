@@ -669,14 +669,20 @@ class LongCulvert(Structure):
 
     width: float = Field(alias="width")
     height: float = Field(alias="height")
-    frictiontype: FrictionType = Field(alias="frictionType")
-    frictionvalue: float = Field(alias="frictionValue")
-    valverelativeopening: float = Field(alias="valveRelativeOpening")
+    frictiontype: Optional[FrictionType] = Field(None, alias="frictionType")
+    frictionvalue: Optional[float] = Field(None, alias="frictionValue")
+    valverelativeopening: ForcingDataUnion = Field(alias="valveRelativeOpening")
     csdefid: Optional[str] = Field(None, alias="csDefId")
+
+    def is_intermediate_link(self) -> bool:
+        """Include valve forcing files in recursive saves."""
+        return True
 
     @field_validator("frictiontype", mode="before")
     @classmethod
-    def _frictiontype_validator(cls, v) -> FrictionType:
+    def _frictiontype_validator(cls, v) -> Optional[FrictionType]:
+        if v is None:
+            return None
         return enum_value_parser(v, FrictionType)
 
     @field_validator("allowedflowdir", mode="before")

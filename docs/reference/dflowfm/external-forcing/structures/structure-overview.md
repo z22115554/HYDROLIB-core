@@ -364,13 +364,20 @@ class LongCulvert(Structure):
 
     width: float = Field(alias="width")
     height: float = Field(alias="height")
-    frictiontype: FrictionType = Field(alias="frictionType")
-    frictionvalue: float = Field(alias="frictionValue")
-    valverelativeopening: float = Field(alias="valveRelativeOpening")
+    frictiontype: FrictionType | None = Field(None, alias="frictionType")
+    frictionvalue: float | None = Field(None, alias="frictionValue")
+    valverelativeopening: ForcingDataUnion = Field(alias="valveRelativeOpening")
     csdefid: str | None = Field(alias="csDefId")
 
     # Validator: if zcoordinates given -> len(zcoordinates) must equal numCoordinates
 ```
+
+When `frictionType` or `frictionValue` is omitted, D-Flow FM uses the corresponding
+MDU setting (`UnifFrictType` or `UnifFrictCoef1D`). HYDROLIB-core leaves omitted
+values out of the structure file on save.
+
+`valveRelativeOpening` is required. It accepts a constant, a time series in a
+`.tim` or `.bc` file, or the `realtime` keyword.
 
 #### Pump (type = pump)
 
